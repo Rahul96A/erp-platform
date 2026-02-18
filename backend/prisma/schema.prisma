@@ -1,0 +1,470 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  USER
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+}
+
+enum SubscriptionPlan {
+  BASIC
+  PRO
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  TRIALING
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  LOST
+  CONVERTED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SENT
+  PAID
+  OVERDUE
+  CANCELED
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  ORDERED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELED
+}
+
+enum GlEntryType {
+  DEBIT
+  CREDIT
+}
+
+enum StockMovementType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERN
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  INACTIVE
+  TERMINATED
+}
+
+// ─────────────────────────────────────────────
+// Tenant
+// ─────────────────────────────────────────────
+
+model Tenant {
+  id               String             @id @default(uuid())
+  name             String
+  slug             String             @unique
+  stripeCustomerId String?            @unique
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  deletedAt        DateTime?
+
+  subscription     Subscription?
+  users            User[]
+  leads            Lead[]
+  customers        Customer[]
+  invoices         Invoice[]
+  products         Product[]
+  stockMovements   StockMovement[]
+  employees        Employee[]
+  purchaseOrders   PurchaseOrder[]
+  glEntries        GeneralLedgerEntry[]
+
+  @@index([slug])
+  @@map("tenants")
+}
+
+// ─────────────────────────────────────────────
+// Subscription
+// ─────────────────────────────────────────────
+
+model Subscription {
+  id                   String             @id @default(uuid())
+  tenantId             String             @unique
+  stripeSubscriptionId String?            @unique
+  plan                 SubscriptionPlan   @default(BASIC)
+  status               SubscriptionStatus @default(TRIALING)
+  currentPeriodStart   DateTime?
+  currentPeriodEnd     DateTime?
+  cancelAtPeriodEnd    Boolean            @default(false)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  tenant               Tenant             @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@map("subscriptions")
+}
+
+// ─────────────────────────────────────────────
+// User
+// ─────────────────────────────────────────────
+
+model User {
+  id             String    @id @default(uuid())
+  tenantId       String
+  email          String
+  passwordHash   String
+  firstName      String
+  lastName       String
+  role           UserRole  @default(USER)
+  refreshTokenHash String?
+  lastLoginAt    DateTime?
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  tenant         Tenant    @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([email])
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────
+// CRM - Lead
+// ─────────────────────────────────────────────
+
+model Lead {
+  id          String     @id @default(uuid())
+  tenantId    String
+  firstName   String
+  lastName    String
+  email       String
+  phone       String?
+  company     String?
+  status      LeadStatus @default(NEW)
+  notes       String?
+  assignedTo  String?
+  source      String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  deletedAt   DateTime?
+
+  tenant      Tenant     @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@map("leads")
+}
+
+// ─────────────────────────────────────────────
+// CRM - Customer
+// ─────────────────────────────────────────────
+
+model Customer {
+  id          String    @id @default(uuid())
+  tenantId    String
+  firstName   String
+  lastName    String
+  email       String
+  phone       String?
+  company     String?
+  address     String?
+  city        String?
+  country     String?
+  taxId       String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  tenant      Tenant    @relation(fields: [tenantId], references: [id])
+  invoices    Invoice[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@map("customers")
+}
+
+// ─────────────────────────────────────────────
+// Invoice
+// ─────────────────────────────────────────────
+
+model Invoice {
+  id              String        @id @default(uuid())
+  tenantId        String
+  customerId      String
+  number          String
+  status          InvoiceStatus @default(DRAFT)
+  issueDate       DateTime      @default(now())
+  dueDate         DateTime
+  subtotal        BigInt        /// cents — divide by 100 for display
+  taxRate         Decimal       @default(0) @db.Decimal(5, 2)
+  taxAmount       BigInt        /// cents — divide by 100 for display
+  total           BigInt        /// cents — divide by 100 for display
+  notes           String?
+  paidAt          DateTime?
+  approvedAt      DateTime?
+  approvedBy      String?       /// userId of approver
+  rejectionReason String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  deletedAt       DateTime?
+
+  tenant          Tenant        @relation(fields: [tenantId], references: [id])
+  customer        Customer      @relation(fields: [customerId], references: [id])
+  lineItems       InvoiceLineItem[]
+  glEntries       GeneralLedgerEntry[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([customerId])
+  @@map("invoices")
+}
+
+model InvoiceLineItem {
+  id          String   @id @default(uuid())
+  invoiceId   String
+  description String
+  quantity    Decimal  @db.Decimal(10, 2)
+  unitPrice   BigInt   /// cents — divide by 100 for display
+  amount      BigInt   /// cents — divide by 100 for display
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_line_items")
+}
+
+// ─────────────────────────────────────────────
+// Inventory - Product
+// ─────────────────────────────────────────────
+
+model Product {
+  id             String   @id @default(uuid())
+  tenantId       String
+  sku            String
+  name           String
+  description    String?
+  unitPrice      BigInt   /// cents — divide by 100 for display
+  stockQuantity  Decimal  @default(0) @db.Decimal(10, 2)
+  lowStockAlert  Decimal  @default(10) @db.Decimal(10, 2)
+  unit           String   @default("pcs")
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  deletedAt      DateTime?
+
+  tenant         Tenant   @relation(fields: [tenantId], references: [id])
+  stockMovements StockMovement[]
+
+  @@unique([tenantId, sku])
+  @@index([tenantId])
+  @@map("products")
+}
+
+model StockMovement {
+  id          String            @id @default(uuid())
+  tenantId    String
+  productId   String
+  type        StockMovementType
+  quantity    Decimal           @db.Decimal(10, 2)
+  reference   String?
+  notes       String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  tenant      Tenant            @relation(fields: [tenantId], references: [id])
+  product     Product           @relation(fields: [productId], references: [id])
+
+  @@index([tenantId])
+  @@index([productId])
+  @@map("stock_movements")
+}
+
+// ─────────────────────────────────────────────
+// HR - Employee
+// ─────────────────────────────────────────────
+
+model Employee {
+  id             String         @id @default(uuid())
+  tenantId       String
+  firstName      String
+  lastName       String
+  email          String
+  phone          String?
+  jobTitle       String
+  department     String?
+  employmentType EmploymentType @default(FULL_TIME)
+  status         EmployeeStatus @default(ACTIVE)
+  salary         BigInt?        /// cents — divide by 100 for display
+  hireDate       DateTime
+  terminatedAt   DateTime?
+  managerId      String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  deletedAt      DateTime?
+
+  tenant         Tenant         @relation(fields: [tenantId], references: [id])
+  manager        Employee?      @relation("EmployeeManager", fields: [managerId], references: [id])
+  reports        Employee[]     @relation("EmployeeManager")
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@map("employees")
+}
+
+// ─────────────────────────────────────────────
+// Audit Log (append-only)
+// ─────────────────────────────────────────────
+
+model AuditLog {
+  id          String      @id @default(uuid())
+  tenantId    String
+  actorId     String?
+  actorEmail  String?
+  action      AuditAction
+  resource    String      // table/entity name
+  resourceId  String      // PK of the affected row
+  before      Json?       // snapshot before change
+  after       Json?       // snapshot after change
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime    @default(now())
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([tenantId, resource, resourceId])
+  @@index([tenantId, actorId])
+  @@map("audit_logs")
+}
+
+// ─────────────────────────────────────────────
+// Purchase Order
+// ─────────────────────────────────────────────
+
+model PurchaseOrder {
+  id              String              @id @default(uuid())
+  tenantId        String
+  number          String
+  status          PurchaseOrderStatus @default(DRAFT)
+  supplierName    String
+  supplierEmail   String?
+  expectedDate    DateTime?
+  subtotal        BigInt              @default(0) /// cents
+  taxRate         Decimal             @default(0) @db.Decimal(5, 2)
+  taxAmount       BigInt              @default(0) /// cents
+  total           BigInt              @default(0) /// cents
+  notes           String?
+  approvedAt      DateTime?
+  approvedBy      String?
+  rejectionReason String?
+  orderedAt       DateTime?
+  receivedAt      DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  deletedAt       DateTime?
+
+  tenant          Tenant              @relation(fields: [tenantId], references: [id])
+  lineItems       PurchaseOrderLineItem[]
+  glEntries       GeneralLedgerEntry[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLineItem {
+  id              String        @id @default(uuid())
+  purchaseOrderId String
+  description     String
+  quantity        Decimal       @db.Decimal(10, 2)
+  unitPrice       BigInt        /// cents
+  amount          BigInt        /// cents
+  receivedQty     Decimal       @default(0) @db.Decimal(10, 2)
+  productId       String?       /// optional link to inventory
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseOrderId])
+  @@map("purchase_order_line_items")
+}
+
+// ─────────────────────────────────────────────
+// General Ledger (double-entry)
+// ─────────────────────────────────────────────
+
+model GeneralLedgerEntry {
+  id              String      @id @default(uuid())
+  tenantId        String
+  /// Account codes follow a simple chart: 1xxx=Assets, 2xxx=Liabilities,
+  /// 3xxx=Equity, 4xxx=Revenue, 5xxx=Expenses
+  accountCode     String
+  accountName     String
+  type            GlEntryType
+  amountCents     BigInt      /// always positive; direction conveyed by type
+  description     String
+  /// Optional references to source documents
+  invoiceId       String?
+  purchaseOrderId String?
+  /// Idempotency key — prevents duplicate entries when a client retries a
+  /// request that timed out after the DB already committed.
+  /// Format: "<sourceId>:<toStatus>:<accountCode>"
+  /// Enforced via a partial UNIQUE index (see migration 20240006).
+  idempotencyKey  String?     @unique
+  /// Journal date (may differ from DB createdAt for backdating corrections)
+  entryDate       DateTime    @default(now())
+  createdAt       DateTime    @default(now())
+
+  tenant          Tenant        @relation(fields: [tenantId], references: [id])
+  invoice         Invoice?      @relation(fields: [invoiceId], references: [id])
+  purchaseOrder   PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+
+  @@index([tenantId, entryDate(sort: Desc)])
+  @@index([tenantId, accountCode])
+  @@index([invoiceId])
+  @@index([purchaseOrderId])
+  @@map("general_ledger_entries")
+}
