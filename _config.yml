@@ -1,0 +1,12 @@
+title: "erp-platform"
+exclude:
+  - ".env.example"
+  - ".github"
+  - ".gitignore"
+  - "Makefile"
+  - "README.md"
+  - "backend"
+  - "docker-compose.dev.yml"
+  - "docker-compose.yml"
+  - "frontend"
+  - "nginx"
